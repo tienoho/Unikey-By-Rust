@@ -1,6 +1,6 @@
 [package]
 name = "unikey-rs"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Bộ gõ tiếng Việt (Telex/VNI) viết bằng Rust cho Windows"
 repository = "https://github.com/tienoho/Unikey-By-Rust"
