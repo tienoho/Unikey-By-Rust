@@ -41,6 +41,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: true
 
+      - name: Sync latest main tip
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          git checkout main
+          git pull --ff-only origin main
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:

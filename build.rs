@@ -46,19 +46,15 @@ fn parse_github_slug(url: &str) -> Option<String> {
     let u = url.trim().trim_end_matches('/');
     let rest = if let Some(i) = u.find("github.com:") {
         &u[i + "github.com:".len()..]
-    } else if let Some(i) = u.find("github.com/") {
-        &u[i + "github.com/".len()..]
     } else {
-        return None;
+        let i = u.find("github.com/")?;
+        &u[i + "github.com/".len()..]
     };
     let rest = rest.strip_suffix(".git").unwrap_or(rest);
     let mut parts = rest.split('/');
     let owner = parts.next().filter(|s| !s.is_empty())?;
     let repo = parts.next().filter(|s| !s.is_empty())?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some(format!("{owner}/{repo}"))
+    parts.next().is_none().then(|| format!("{owner}/{repo}"))
 }
 
 fn detect_repo() -> String {

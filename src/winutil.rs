@@ -105,7 +105,7 @@ pub fn exe_of_window(hwnd: usize) -> String {
 
 /// Danh sách tên .exe của các cửa sổ đang hiển thị (đã bỏ trùng, lọc `unikey.exe`, sắp xếp).
 pub fn running_apps() -> Vec<String> {
-    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> windows_sys::core::BOOL {
         if IsWindowVisible(hwnd) != 0 && GetWindowTextLengthW(hwnd) > 0 {
             let list = &mut *(lparam as *mut Vec<String>);
             let exe = exe_of_window(hwnd as usize);

@@ -53,10 +53,7 @@ fn parse_semver(s: &str) -> Option<(u32, u32, u32)> {
     let major = it.next()?.parse::<u32>().ok()?;
     let minor = it.next().unwrap_or("0").parse::<u32>().ok()?;
     let patch = it.next().unwrap_or("0").parse::<u32>().ok()?;
-    if it.next().is_some() {
-        return None;
-    }
-    Some((major, minor, patch))
+    it.next().is_none().then_some((major, minor, patch))
 }
 
 pub fn is_newer_version(current: &str, remote: &str) -> bool {

@@ -175,7 +175,7 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
     v.extreme_bg_color = t.inset;
     v.faint_bg_color = t.hover;
     v.selection.bg_fill = t.accent_soft;
-    v.selection.stroke = Stroke::new(1.0, t.accent);
+    v.selection.stroke = Stroke::new(1.0_f32, t.accent);
 
     let r = Rounding::same(8.0);
     for w in [
@@ -186,16 +186,16 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
         &mut v.widgets.open,
     ] {
         w.rounding = r;
-        w.fg_stroke = Stroke::new(1.0, t.text);
+        w.fg_stroke = Stroke::new(1.0_f32, t.text);
     }
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, t.border);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, t.border);
     v.widgets.inactive.bg_fill = t.inset;
     v.widgets.inactive.weak_bg_fill = t.inset;
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0, t.border);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, t.border);
     v.widgets.hovered.weak_bg_fill = t.hover;
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, t.sub);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, t.sub);
     v.widgets.active.weak_bg_fill = t.hover;
-    v.widgets.active.bg_stroke = Stroke::new(1.0, t.accent);
+    v.widgets.active.bg_stroke = Stroke::new(1.0_f32, t.accent);
     v.widgets.open.weak_bg_fill = t.hover;
 
     let mut style = (*ctx.style()).clone();
@@ -240,7 +240,7 @@ enum Icon {
 
 fn paint_icon(painter: &egui::Painter, center: egui::Pos2, size: f32, icon: Icon, color: Color32) {
     let s = size * 0.5;
-    let stroke = Stroke::new(1.45, color);
+    let stroke = Stroke::new(1.45_f32, color);
     let p = |dx: f32, dy: f32| pos2(center.x + dx * s, center.y + dy * s);
 
     match icon {
@@ -289,7 +289,7 @@ fn paint_icon(painter: &egui::Painter, center: egui::Pos2, size: f32, icon: Icon
             painter.line_segment([p(-0.42, 0.24), p(0.42, 0.24)], stroke);
         }
         Icon::Close => {
-            let cr = Stroke::new(1.6, color);
+            let cr = Stroke::new(1.6_f32, color);
             painter.line_segment([p(-0.48, -0.48), p(0.48, 0.48)], cr);
             painter.line_segment([p(0.48, -0.48), p(-0.48, 0.48)], cr);
         }
@@ -322,7 +322,7 @@ fn paint_icon(painter: &egui::Painter, center: egui::Pos2, size: f32, icon: Icon
             );
         }
         Icon::External => {
-            let thin = Stroke::new(1.3, color);
+            let thin = Stroke::new(1.3_f32, color);
             painter.line_segment([p(-0.45, 0.45), p(0.48, -0.48)], thin);
             painter.line_segment([p(-0.08, -0.48), p(0.48, -0.48)], thin);
             painter.line_segment([p(0.48, -0.48), p(0.48, 0.08)], thin);
@@ -349,7 +349,7 @@ fn card(ui: &mut Ui, t: &Theme, pad: Margin, add: impl FnOnce(&mut Ui)) {
     Frame::none()
         .fill(t.card)
         .rounding(Rounding::same(12.0))
-        .stroke(Stroke::new(1.0, t.border))
+        .stroke(Stroke::new(1.0_f32, t.border))
         .shadow(t.shadow)
         .inner_margin(pad)
         .show(ui, |ui| {
@@ -419,7 +419,7 @@ fn toggle_switch(ui: &mut Ui, on: &mut bool, t: &Theme) -> Response {
     ui.painter().rect_filled(rect, Rounding::same(12.0), bg);
     if !*on {
         ui.painter()
-            .rect_stroke(rect, Rounding::same(12.0), Stroke::new(1.0, t.border));
+            .rect_stroke(rect, Rounding::same(12.0), Stroke::new(1.0_f32, t.border));
     }
     let cx = egui::lerp(rect.left() + 12.0..=rect.right() - 12.0, k);
     ui.painter().circle_filled(
@@ -446,7 +446,7 @@ fn segmented_inline<T: Copy + PartialEq>(
         rect,
         Rounding::same(9.0),
         t.inset,
-        Stroke::new(1.0, t.border_subtle),
+        Stroke::new(1.0_f32, t.border_subtle),
     );
     let n = items.len().max(1) as f32;
     let seg_w = (total_width - 4.0) / n;
@@ -463,7 +463,7 @@ fn segmented_inline<T: Copy + PartialEq>(
         thumb_rect,
         Rounding::same(7.0),
         t.thumb,
-        Stroke::new(1.0, t.border),
+        Stroke::new(1.0_f32, t.border),
     );
 
     for (i, (v, label)) in items.iter().enumerate() {
@@ -525,7 +525,7 @@ fn nav_bar(ui: &mut Ui, t: &Theme, tab: &mut Tab, macros_len: usize, apps_len: u
         rect,
         Rounding::same(10.0),
         t.inset,
-        Stroke::new(1.0, t.border),
+        Stroke::new(1.0_f32, t.border),
     );
 
     let seg_w = (w - 6.0) / labels.len() as f32;
@@ -541,7 +541,7 @@ fn nav_bar(ui: &mut Ui, t: &Theme, tab: &mut Tab, macros_len: usize, apps_len: u
         pill,
         Rounding::same(7.5),
         t.thumb,
-        Stroke::new(1.0, t.border),
+        Stroke::new(1.0_f32, t.border),
     );
 
     for (i, (tb, label)) in labels.iter().enumerate() {
@@ -594,11 +594,11 @@ fn keycap_chip(ui: &mut Ui, t: &Theme, label: &str, selected: bool) -> Response 
     let size = vec2(text_w + 14.0, 26.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let (fill, stroke, fg) = if selected {
-        (t.accent_soft, Stroke::new(1.1, t.accent), t.accent)
+        (t.accent_soft, Stroke::new(1.1_f32, t.accent), t.accent)
     } else if resp.hovered() {
-        (t.hover, Stroke::new(1.0, t.sub), t.text)
+        (t.hover, Stroke::new(1.0_f32, t.sub), t.text)
     } else {
-        (t.inset, Stroke::new(1.0, t.border), t.sub)
+        (t.inset, Stroke::new(1.0_f32, t.border), t.sub)
     };
     ui.painter().rect(rect, Rounding::same(7.0), fill, stroke);
     if !selected {
@@ -608,7 +608,7 @@ fn keycap_chip(ui: &mut Ui, t: &Theme, label: &str, selected: bool) -> Response 
                 pos2(rect.left() + 4.0, rect.bottom() - 1.5),
                 pos2(rect.right() - 4.0, rect.bottom() - 1.5),
             ],
-            Stroke::new(1.0, t.border_subtle),
+            Stroke::new(1.0_f32, t.border_subtle),
         );
     }
     ui.painter()
@@ -621,9 +621,9 @@ fn suggestion_chip(ui: &mut Ui, t: &Theme, text: &str) -> Response {
     let text_w = ui.fonts(|f| f.layout_no_wrap(text.into(), font.clone(), t.text).size().x);
     let (rect, resp) = ui.allocate_exact_size(vec2(text_w + 16.0, 26.0), Sense::click());
     let (fill, stroke, fg) = if resp.hovered() {
-        (t.accent_soft, Stroke::new(1.0, t.accent), t.text)
+        (t.accent_soft, Stroke::new(1.0_f32, t.accent), t.text)
     } else {
-        (t.inset, Stroke::new(1.0, t.border), t.sub)
+        (t.inset, Stroke::new(1.0_f32, t.border), t.sub)
     };
     ui.painter().rect(rect, Rounding::same(7.0), fill, stroke);
     ui.painter()
@@ -905,7 +905,7 @@ impl App {
         Frame::none()
             .fill(t.card)
             .rounding(Rounding::same(14.0))
-            .stroke(Stroke::new(1.0, stroke_col))
+            .stroke(Stroke::new(1.0_f32, stroke_col))
             .shadow(t.shadow)
             .inner_margin(Margin::symmetric(14.0, 10.0))
             .show(ui, |ui| {
@@ -1145,7 +1145,10 @@ impl App {
         Frame::none()
             .fill(t.card)
             .rounding(Rounding::same(11.0))
-            .stroke(Stroke::new(1.0, if focused { t.accent } else { t.border }))
+            .stroke(Stroke::new(
+                1.0_f32,
+                if focused { t.accent } else { t.border },
+            ))
             .shadow(t.shadow)
             .inner_margin(Margin::symmetric(12.0, 5.0))
             .show(ui, |ui| {
@@ -1496,7 +1499,7 @@ fn rule_pill(ui: &mut Ui, t: &Theme, text: &str) {
     Frame::none()
         .fill(t.inset)
         .rounding(Rounding::same(6.0))
-        .stroke(Stroke::new(1.0, t.border_subtle))
+        .stroke(Stroke::new(1.0_f32, t.border_subtle))
         .inner_margin(Margin::symmetric(7.0, 1.5))
         .show(ui, |ui| {
             ui.label(RichText::new(text).size(11.5).monospace().color(t.text));
@@ -1555,7 +1558,7 @@ impl eframe::App for App {
                 ui.painter().hline(
                     (rect.left() - 16.0)..=(rect.right() + 16.0),
                     rect.top() - 6.0,
-                    Stroke::new(1.0, t.border_subtle),
+                    Stroke::new(1.0_f32, t.border_subtle),
                 );
                 ui.horizontal(|ui| {
                     ui.label(
