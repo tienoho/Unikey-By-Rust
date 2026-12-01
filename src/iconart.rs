@@ -22,7 +22,10 @@ fn sdf_rrect(p: P, margin: f32, radius: f32) -> f32 {
 
 fn in_glyph(p: P, vietnamese: bool) -> bool {
     let (half, segs): (f32, &[(P, P)]) = if vietnamese {
-        (0.074, &[(P(0.27, 0.28), P(0.5, 0.74)), (P(0.73, 0.28), P(0.5, 0.74))])
+        (
+            0.074,
+            &[(P(0.27, 0.28), P(0.5, 0.74)), (P(0.73, 0.28), P(0.5, 0.74))],
+        )
     } else {
         (
             0.068,
@@ -40,9 +43,17 @@ fn in_glyph(p: P, vietnamese: bool) -> bool {
 /// Trả về RGBA (alpha thẳng, không nhân trước), `n` x `n`.
 pub fn render(n: usize, vietnamese: bool) -> Vec<u8> {
     let (top, bot, fg): ([f32; 3], [f32; 3], [f32; 3]) = if vietnamese {
-        ([246.0, 70.0, 54.0], [190.0, 22.0, 24.0], [255.0, 232.0, 92.0])
+        (
+            [246.0, 70.0, 54.0],
+            [190.0, 22.0, 24.0],
+            [255.0, 232.0, 92.0],
+        )
     } else {
-        ([106.0, 114.0, 132.0], [62.0, 68.0, 82.0], [248.0, 250.0, 252.0])
+        (
+            [106.0, 114.0, 132.0],
+            [62.0, 68.0, 82.0],
+            [248.0, 250.0, 252.0],
+        )
     };
     const SS: usize = 4;
     let nf = n.max(1) as f32;

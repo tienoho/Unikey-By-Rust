@@ -48,10 +48,19 @@ Gõ lại phím dấu để hoàn tác (`aaa` → `aa`, `ass` → `as`). `uow` /
 | `src/settings.rs` | Cấu hình JSON dùng chung, ghi nguyên tử, chịu BOM, sao lưu file hỏng |
 | `src/daemon.rs` | Tiến trình nền: hook bàn phím/chuột, khay, thông báo, phím tắt |
 | `src/ui.rs` | Cửa sổ cài đặt (egui), tiến trình riêng nên hook không bao giờ bị trễ khi vẽ UI |
+| `src/updater.rs` | Kiểm tra & tự cập nhật qua WinHTTP + xác thực SHA-256 từ GitHub Releases |
 | `src/winutil.rs` | Tiện ích Windows: tên exe, danh sách cửa sổ, autostart, IPC |
 | `src/iconart.rs`, `build.rs` | Vẽ icon vector, nhúng icon/manifest (DPI per-monitor, UTF-8) vào exe |
 
 Cấu hình ở `%APPDATA%\unikey-rs\config.json`. Cửa sổ cài đặt tự lưu và báo cho tiến trình nền nạp lại.
+
+## Tự động cập nhật & CI/CD
+
+- **Tự cập nhật trong ứng dụng**: Khi bật *Tự động cập nhật* (mặc định bật), bộ gõ kiểm tra `latest.json` trên GitHub Releases, đối chiếu mã băm SHA-256 và tự hoán đổi tệp + khởi động lại khi rảnh gõ từ. Bạn cũng có thể bấm *Kiểm tra cập nhật* ở thanh chân cửa sổ Cài đặt.
+- **GitHub Actions CI/CD**:
+  - `.github/workflows/ci.yml`: tự kiểm tra `cargo fmt`, `cargo clippy`, `cargo test` và build release trên mỗi PR/push.
+  - `.github/workflows/release.yml`: khi push lên `main`, tự tăng phiên bản theo Conventional Commits (`feat:` → `minor`, `!:`/`BREAKING CHANGE:` → `major`, còn lại → `patch`) qua `scripts/bump-version.ps1`, tạo tag `vX.Y.Z` và phát hành `unikey.exe`, `.zip`, `SHA256SUMS.txt`, `latest.json` lên GitHub Releases.
+  - Tăng phiên bản thủ công tại máy: `.\scripts\bump-version.ps1 -Bump patch|minor|major` (hỗ trợ `-DryRun`).
 
 ```powershell
 cargo test

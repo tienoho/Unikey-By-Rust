@@ -15,7 +15,12 @@ pub enum Hotkey {
 }
 
 impl Hotkey {
-    pub const ALL: [Hotkey; 4] = [Hotkey::CtrlShift, Hotkey::AltZ, Hotkey::CtrlSpace, Hotkey::None];
+    pub const ALL: [Hotkey; 4] = [
+        Hotkey::CtrlShift,
+        Hotkey::AltZ,
+        Hotkey::CtrlSpace,
+        Hotkey::None,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -43,6 +48,10 @@ pub struct Settings {
     pub spell_check: bool,
     pub old_tone: bool,
     pub show_toast: bool,
+    pub auto_update: bool,
+    /// Kho lưu trữ GitHub (`owner/repo`) dùng để kiểm tra cập nhật; rỗng = dùng mặc định khi build.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub update_repo: String,
     /// Tên file .exe (chữ thường) mà ở đó bộ gõ tự tắt.
     pub excluded_apps: Vec<String>,
     pub macros: Vec<Macro>,
@@ -58,6 +67,8 @@ impl Default for Settings {
             spell_check: true,
             old_tone: false,
             show_toast: true,
+            auto_update: true,
+            update_repo: String::new(),
             excluded_apps: Vec::new(),
             macros: Vec::new(),
         }
@@ -77,8 +88,12 @@ impl Settings {
     /// Đọc cấu hình. Chịu được BOM UTF-8 (Notepad/PowerShell hay thêm vào). File hỏng được
     /// sao lưu sang `config.json.bak` rồi dùng mặc định, không làm mất dữ liệu của người dùng.
     pub fn load() -> Self {
-        let Some(path) = Self::path() else { return Self::default() };
-        let Ok(text) = std::fs::read_to_string(&path) else { return Self::default() };
+        let Some(path) = Self::path() else {
+            return Self::default();
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return Self::default();
+        };
         match Self::parse(&text) {
             Some(s) => s,
             None => {
@@ -94,21 +109,43 @@ impl Settings {
 
     /// Ghi nguyên tử (ghi file tạm rồi đổi tên) để tiến trình khác không đọc phải file dở dang.
     pub fn save(&self) -> std::io::Result<()> {
-        let Some(path) = Self::path() else { return Ok(()) };
+        let Some(path) = Self::path() else {
+            return Ok(());
+        };
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self).map_err(std::io::Error::other)?)?;
+        std::fs::write(
+            &tmp,
+            serde_json::to_string_pretty(self).map_err(std::io::Error::other)?,
+        )?;
         std::fs::rename(tmp, path)
     }
 
     pub fn engine_options(&self) -> Options {
-        Options { spell_check: self.spell_check, old_tone: self.old_tone, charset: self.charset }
+        Options {
+            spell_check: self.spell_check,
+            old_tone: self.old_tone,
+            charset: self.charset,
+        }
+    }
+
+    pub fn effective_repo(&self) -> &str {
+        let custom = self.update_repo.trim();
+        if custom.is_empty() {
+            env!("UNIKEY_REPO")
+        } else {
+            custom
+        }
     }
 
     pub fn is_excluded(&self, exe: &str) -> bool {
-        !exe.is_empty() && self.excluded_apps.iter().any(|a| a.eq_ignore_ascii_case(exe))
+        !exe.is_empty()
+            && self
+                .excluded_apps
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(exe))
     }
 
     /// Tìm bản mở rộng của gõ tắt cho từ vừa gõ xong.
@@ -119,7 +156,11 @@ impl Settings {
         self.macros
             .iter()
             .find(|m| m.key == word)
-            .or_else(|| self.macros.iter().find(|m| m.key.eq_ignore_ascii_case(word)))
+            .or_else(|| {
+                self.macros
+                    .iter()
+                    .find(|m| m.key.eq_ignore_ascii_case(word))
+            })
             .filter(|m| !m.key.is_empty() && !m.text.is_empty())
             .map(|m| m.text.as_str())
     }
@@ -131,8 +172,15 @@ mod tests {
 
     #[test]
     fn roundtrip_and_defaults() {
-        let mut s = Settings { method: Method::Vni, hotkey: Hotkey::AltZ, ..Settings::default() };
-        s.macros.push(Macro { key: "tks".into(), text: "cảm ơn".into() });
+        let mut s = Settings {
+            method: Method::Vni,
+            hotkey: Hotkey::AltZ,
+            ..Settings::default()
+        };
+        s.macros.push(Macro {
+            key: "tks".into(),
+            text: "cảm ơn".into(),
+        });
         let json = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), s);
         // thiếu trường -> dùng mặc định; trường lạ bị bỏ qua
@@ -150,8 +198,14 @@ mod tests {
     #[test]
     fn macro_expand_and_exclusion() {
         let mut s = Settings::default();
-        s.macros.push(Macro { key: "tks".into(), text: "cảm ơn".into() });
-        s.macros.push(Macro { key: "".into(), text: "x".into() });
+        s.macros.push(Macro {
+            key: "tks".into(),
+            text: "cảm ơn".into(),
+        });
+        s.macros.push(Macro {
+            key: "".into(),
+            text: "x".into(),
+        });
         assert_eq!(s.expand("tks"), Some("cảm ơn"));
         assert_eq!(s.expand("TKS"), Some("cảm ơn"));
         assert_eq!(s.expand("tk"), None);

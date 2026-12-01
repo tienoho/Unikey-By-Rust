@@ -4,17 +4,18 @@
 //! là tiến trình riêng (`unikey --settings`) trao đổi qua file cấu hình.
 
 use crate::iconart;
+use crate::updater::{self, CheckOutcome};
 use crate::winutil::*;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use unikey_rs::{Engine, Hotkey, KeyResult, Method, Settings};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::*;
-use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::*;
@@ -28,6 +29,11 @@ const ID_VNI: usize = 3;
 const ID_EXIT: usize = 4;
 const ID_SETTINGS: usize = 6;
 const TIMER_REHOOK: usize = 1;
+const TIMER_UPDATE_INIT: usize = 2;
+const TIMER_UPDATE_PERIODIC: usize = 3;
+const TIMER_APPLY_STAGED: usize = 4;
+
+static CHECKING_UPDATE: AtomicBool = AtomicBool::new(false);
 
 /// Đánh dấu các phím do chính chương trình gửi để hook bỏ qua (tránh vòng lặp).
 const MARK: usize = 0x554E_4B52;
@@ -45,6 +51,7 @@ struct State {
     fg_excluded: bool,
     hook_kb: usize,
     hook_ms: usize,
+    mutex: usize,
 }
 
 thread_local! {
@@ -61,6 +68,7 @@ thread_local! {
         fg_excluded: false,
         hook_kb: 0,
         hook_ms: 0,
+        mutex: 0,
     });
 }
 
@@ -81,7 +89,13 @@ unsafe fn make_icon(vietnamese: bool) -> usize {
     let mask = vec![0u8; n * n / 8 + n];
     let color = CreateBitmap(n as i32, n as i32, 1, 32, bgra.as_ptr() as *const c_void);
     let mask = CreateBitmap(n as i32, n as i32, 1, 1, mask.as_ptr() as *const c_void);
-    let info = ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
+    let info = ICONINFO {
+        fIcon: 1,
+        xHotspot: 0,
+        yHotspot: 0,
+        hbmMask: mask,
+        hbmColor: color,
+    };
     let icon = CreateIconIndirect(&info);
     DeleteObject(color as _);
     DeleteObject(mask as _);
@@ -102,7 +116,11 @@ unsafe fn tray_data(hwnd: usize) -> NOTIFYICONDATAW {
         (s.settings.enabled, s.settings.method, s.icon_v, s.icon_e)
     });
     nid.hIcon = (if enabled { iv } else { ie }) as HICON;
-    let mode = if method == Method::Vni { "VNI" } else { "Telex" };
+    let mode = if method == Method::Vni {
+        "VNI"
+    } else {
+        "Telex"
+    };
     let tip = if enabled {
         format!("Unikey-rs · Tiếng Việt ({mode})")
     } else {
@@ -174,7 +192,7 @@ unsafe fn open_settings() {
         SetForegroundWindow(existing);
         return;
     }
-    if let Ok(exe) = std::env::current_exe() {
+    if let Some(exe) = canonical_exe_path() {
         let _ = std::process::Command::new(exe).arg("--settings").spawn();
     }
 }
@@ -188,16 +206,39 @@ unsafe fn show_menu(hwnd: HWND) {
     let menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, ID_SETTINGS, wide("Cài đặt…").as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
-    AppendMenuW(menu, MF_STRING | chk(enabled), ID_TOGGLE, wide("Gõ tiếng Việt").as_ptr());
-    AppendMenuW(menu, MF_STRING | chk(method == Method::Telex), ID_TELEX, wide("Telex").as_ptr());
-    AppendMenuW(menu, MF_STRING | chk(method == Method::Vni), ID_VNI, wide("VNI").as_ptr());
+    AppendMenuW(
+        menu,
+        MF_STRING | chk(enabled),
+        ID_TOGGLE,
+        wide("Gõ tiếng Việt").as_ptr(),
+    );
+    AppendMenuW(
+        menu,
+        MF_STRING | chk(method == Method::Telex),
+        ID_TELEX,
+        wide("Telex").as_ptr(),
+    );
+    AppendMenuW(
+        menu,
+        MF_STRING | chk(method == Method::Vni),
+        ID_VNI,
+        wide("VNI").as_ptr(),
+    );
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING, ID_EXIT, wide("Thoát").as_ptr());
     SetMenuDefaultItem(menu, ID_SETTINGS as u32, 0);
     let mut pt: POINT = zeroed();
     GetCursorPos(&mut pt);
     SetForegroundWindow(hwnd);
-    TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, null());
+    TrackPopupMenu(
+        menu,
+        TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
+        pt.x,
+        pt.y,
+        0,
+        hwnd,
+        null(),
+    );
     PostMessageW(hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
 }
@@ -356,7 +397,11 @@ unsafe fn show_toast(vietnamese: bool, method: Method) {
     let rim_w = 1.25 * dpi;
     let shadow_dy = 2.5 * dpi;
     let shadow_blur = 9.0 * dpi;
-    let rim_col: [f32; 3] = if vietnamese { [228.0, 74.0, 62.0] } else { [86.0, 94.0, 114.0] };
+    let rim_col: [f32; 3] = if vietnamese {
+        [228.0, 74.0, 62.0]
+    } else {
+        [86.0, 94.0, 114.0]
+    };
     let rim_strength = if vietnamese { 0.52 } else { 0.42 };
 
     for py_i in 0..h {
@@ -438,7 +483,9 @@ unsafe fn show_toast(vietnamese: bool, method: Method) {
         SourceConstantAlpha: 255,
         AlphaFormat: AC_SRC_ALPHA as u8,
     };
-    UpdateLayeredWindow(hwnd, 0 as _, &pt_dst, &size, mem_dc, &pt_src, 0, &blend, ULW_ALPHA);
+    UpdateLayeredWindow(
+        hwnd, 0 as _, &pt_dst, &size, mem_dc, &pt_src, 0, &blend, ULW_ALPHA,
+    );
 
     SelectObject(mem_dc, old_font);
     SelectObject(mem_dc, old_bmp);
@@ -463,7 +510,12 @@ unsafe extern "system" fn toast_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 
 // ---------------------------------------------------------------- window
 
-unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     match msg {
         WM_TRAY => {
             match (lparam as u32) & 0xFFFF {
@@ -484,6 +536,14 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_OPEN_SETTINGS => {
             open_settings();
+            0
+        }
+        WM_QUIT_DAEMON => {
+            DestroyWindow(hwnd);
+            0
+        }
+        WM_UPDATE_STAGED => {
+            apply_staged_update(hwnd);
             0
         }
         WM_COMMAND => {
@@ -507,6 +567,20 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_TIMER if wparam == TIMER_REHOOK => {
             reinstall_keyboard_hook();
+            0
+        }
+        WM_TIMER if wparam == TIMER_UPDATE_INIT => {
+            KillTimer(hwnd, TIMER_UPDATE_INIT);
+            updater::cleanup_old_files();
+            spawn_update_check(hwnd as usize);
+            0
+        }
+        WM_TIMER if wparam == TIMER_UPDATE_PERIODIC => {
+            spawn_update_check(hwnd as usize);
+            0
+        }
+        WM_TIMER if wparam == TIMER_APPLY_STAGED => {
+            apply_staged_update(hwnd);
             0
         }
         // Hook có thể bị hệ thống gỡ sau khi ngủ/khoá máy: cài lại khi thức dậy
@@ -538,8 +612,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
 fn kbd_input(vk: u16, scan: u16, flags: u32) -> INPUT {
     let mut i: INPUT = unsafe { zeroed() };
     i.r#type = INPUT_KEYBOARD;
-    i.Anonymous.ki =
-        KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: MARK };
+    i.Anonymous.ki = KEYBDINPUT {
+        wVk: vk,
+        wScan: scan,
+        dwFlags: flags,
+        time: 0,
+        dwExtraInfo: MARK,
+    };
     i
 }
 
@@ -553,7 +632,11 @@ unsafe fn send_replace(backspaces: usize, text: &str) {
         inputs.push(kbd_input(0, u, KEYEVENTF_UNICODE));
         inputs.push(kbd_input(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
     }
-    SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32);
+    SendInput(
+        inputs.len() as u32,
+        inputs.as_ptr(),
+        size_of::<INPUT>() as i32,
+    );
 }
 
 fn key_down(vk: u16) -> bool {
@@ -577,7 +660,11 @@ fn vk_to_char(vk: u16, shift: bool) -> Option<char> {
         0x41..=0x5A => {
             let caps = unsafe { GetKeyState(VK_CAPITAL as i32) } & 1 != 0;
             let c = (vk as u8 - 0x41 + b'a') as char;
-            Some(if shift ^ caps { c.to_ascii_uppercase() } else { c })
+            Some(if shift ^ caps {
+                c.to_ascii_uppercase()
+            } else {
+                c
+            })
         }
         0x30..=0x39 if !shift => Some((vk as u8) as char),
         _ => None,
@@ -611,7 +698,9 @@ fn decide(msg: u32, vk: u16) -> Decision {
     let is_win = matches!(vk, VK_LWIN | VK_RWIN);
 
     STATE.with(|s| {
-        let Ok(mut s) = s.try_borrow_mut() else { return Decision::Pass };
+        let Ok(mut s) = s.try_borrow_mut() else {
+            return Decision::Pass;
+        };
         let s = &mut *s;
 
         // keyup của phím đã bị nuốt keydown: nuốt luôn để ứng dụng không thấy keyup lẻ
@@ -624,7 +713,8 @@ fn decide(msg: u32, vk: u16) -> Decision {
             if s.settings.hotkey == Hotkey::CtrlShift {
                 if down {
                     // dùng trạng thái thật của hệ thống (tránh kẹt khi lỡ mất sự kiện)
-                    let both = (is_ctrl || key_down(VK_CONTROL)) && (is_shift || key_down(VK_SHIFT));
+                    let both =
+                        (is_ctrl || key_down(VK_CONTROL)) && (is_shift || key_down(VK_SHIFT));
                     if both {
                         s.combo = true;
                     }
@@ -774,16 +864,74 @@ unsafe fn reinstall_keyboard_hook() {
     }
 }
 
+// ------------------------------------------------------------------ update
+
+fn spawn_update_check(hwnd: usize) {
+    let (auto, repo) = STATE.with(|s| {
+        let s = s.borrow();
+        (
+            s.settings.auto_update,
+            s.settings.effective_repo().to_string(),
+        )
+    });
+    if !auto || CHECKING_UPDATE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    std::thread::spawn(move || {
+        if let Ok(CheckOutcome::Available(manifest)) = updater::check_latest(&repo) {
+            if updater::download_and_stage(&manifest).is_ok() {
+                unsafe {
+                    PostMessageW(hwnd as HWND, WM_UPDATE_STAGED, 0, 0);
+                }
+            }
+        }
+        CHECKING_UPDATE.store(false, Ordering::Release);
+    });
+}
+
+unsafe fn apply_staged_update(hwnd: HWND) {
+    let mid_word = STATE.with(|s| !s.borrow().engine.shown().is_empty());
+    if mid_word {
+        SetTimer(hwnd, TIMER_APPLY_STAGED, 1500, None);
+        return;
+    }
+    KillTimer(hwnd, TIMER_APPLY_STAGED);
+    let (kb, ms, mutex) = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        (
+            std::mem::take(&mut s.hook_kb),
+            std::mem::take(&mut s.hook_ms),
+            std::mem::take(&mut s.mutex),
+        )
+    });
+    if kb != 0 {
+        UnhookWindowsHookEx(kb as HHOOK);
+    }
+    if ms != 0 {
+        UnhookWindowsHookEx(ms as HHOOK);
+    }
+    tray_remove(hwnd as usize);
+    if mutex != 0 {
+        CloseHandle(mutex as _);
+    }
+    if let Some(exe) = canonical_exe_path() {
+        let _ = std::process::Command::new(exe).arg("--restart").spawn();
+    }
+    DestroyWindow(hwnd);
+}
+
 // ------------------------------------------------------------------ main
 
-pub fn run(first_instance_args: bool) {
+pub fn run(first_instance_args: bool, restart: bool) {
     unsafe {
-        let _mutex = CreateMutexW(null(), 0, wide("Local\\UnikeyRsSingleton").as_ptr());
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            // đã có bản đang chạy: mở cửa sổ cài đặt của nó
-            post_to_daemon(WM_OPEN_SETTINGS);
+        let Some(mutex) = acquire_mutex_with_retry("Local\\UnikeyRsSingleton", restart) else {
+            if !restart {
+                // đã có bản đang chạy: mở cửa sổ cài đặt của nó
+                post_to_daemon(WM_OPEN_SETTINGS);
+            }
             return;
-        }
+        };
+        updater::cleanup_old_files();
         enable_dark_menus();
         let hinst = GetModuleHandleW(null());
 
@@ -831,6 +979,7 @@ pub fn run(first_instance_args: bool) {
             s.icon_v = icon_v;
             s.icon_e = icon_e;
             s.taskbar_created = taskbar_created;
+            s.mutex = mutex;
         });
         // giữ đường dẫn autostart đúng nếu file .exe được di chuyển
         if autostart_enabled() {
@@ -847,6 +996,8 @@ pub fn run(first_instance_args: bool) {
         });
         // làm mới hook định kỳ phòng khi hệ thống âm thầm gỡ nó
         SetTimer(hwnd, TIMER_REHOOK, 5 * 60 * 1000, None);
+        SetTimer(hwnd, TIMER_UPDATE_INIT, 25 * 1000, None);
+        SetTimer(hwnd, TIMER_UPDATE_PERIODIC, 6 * 60 * 60 * 1000, None);
 
         if first_run || first_instance_args {
             open_settings();
@@ -857,11 +1008,22 @@ pub fn run(first_instance_args: bool) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        let (kb, ms) = STATE.with(|s| {
-            let s = s.borrow();
-            (s.hook_kb, s.hook_ms)
+        let (kb, ms, mutex) = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            (
+                std::mem::take(&mut s.hook_kb),
+                std::mem::take(&mut s.hook_ms),
+                std::mem::take(&mut s.mutex),
+            )
         });
-        UnhookWindowsHookEx(kb as HHOOK);
-        UnhookWindowsHookEx(ms as HHOOK);
+        if kb != 0 {
+            UnhookWindowsHookEx(kb as HHOOK);
+        }
+        if ms != 0 {
+            UnhookWindowsHookEx(ms as HHOOK);
+        }
+        if mutex != 0 {
+            CloseHandle(mutex as _);
+        }
     }
 }

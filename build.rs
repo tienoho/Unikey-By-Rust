@@ -42,10 +42,58 @@ fn build_ico(sizes: &[usize]) -> Vec<u8> {
     ico
 }
 
+fn parse_github_slug(url: &str) -> Option<String> {
+    let u = url.trim().trim_end_matches('/');
+    let rest = if let Some(i) = u.find("github.com:") {
+        &u[i + "github.com:".len()..]
+    } else if let Some(i) = u.find("github.com/") {
+        &u[i + "github.com/".len()..]
+    } else {
+        return None;
+    };
+    let rest = rest.strip_suffix(".git").unwrap_or(rest);
+    let mut parts = rest.split('/');
+    let owner = parts.next().filter(|s| !s.is_empty())?;
+    let repo = parts.next().filter(|s| !s.is_empty())?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(format!("{owner}/{repo}"))
+}
+
+fn detect_repo() -> String {
+    for key in ["UNIKEY_REPO", "GITHUB_REPOSITORY"] {
+        if let Ok(val) = env::var(key) {
+            let t = val.trim();
+            if t.contains('/') && !t.is_empty() {
+                return t.to_string();
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("git")
+        .args(["config", "--get", "remote.origin.url"])
+        .output()
+    {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout);
+            if let Some(slug) = parse_github_slug(&s) {
+                return slug;
+            }
+        }
+    }
+    "tienoho/Unikey-By-Rust".to_string()
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/iconart.rs");
     println!("cargo:rerun-if-changed=assets/app.manifest");
+    if std::path::Path::new(".git/config").exists() {
+        println!("cargo:rerun-if-changed=.git/config");
+    }
+    println!("cargo:rerun-if-env-changed=UNIKEY_REPO");
+    println!("cargo:rerun-if-env-changed=GITHUB_REPOSITORY");
+    println!("cargo:rustc-env=UNIKEY_REPO={}", detect_repo());
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

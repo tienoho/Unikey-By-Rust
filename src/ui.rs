@@ -2,6 +2,7 @@
 //! Mọi thay đổi được tự động lưu và báo cho tiến trình nền nạp lại.
 
 use crate::iconart;
+use crate::updater::{self, CheckOutcome, ReleaseManifest};
 use crate::winutil::*;
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Button, Color32, CursorIcon, FontFamily, FontId, Frame,
@@ -9,10 +10,10 @@ use eframe::egui::{
     TextureOptions, Ui,
 };
 use std::ptr::null;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use unikey_rs::{Charset, Hotkey, Macro, Method, Settings};
-use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
-use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowW, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE,
 };
@@ -110,35 +111,51 @@ fn setup_fonts(ctx: &egui::Context) {
     let dir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
     let load = |name: &str| std::fs::read(format!("{dir}\\Fonts\\{name}")).ok();
 
-    let mut regular: Vec<String> =
-        fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    let mut regular: Vec<String> = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
     if let Some(d) = load("segoeui.ttf") {
-        fonts.font_data.insert("segoe".into(), egui::FontData::from_owned(d));
+        fonts
+            .font_data
+            .insert("segoe".into(), egui::FontData::from_owned(d));
         regular.insert(0, "segoe".into());
-        fonts.families.insert(FontFamily::Proportional, regular.clone());
+        fonts
+            .families
+            .insert(FontFamily::Proportional, regular.clone());
     }
 
     let mut semi_list = regular.clone();
     if let Some(d) = load("seguisb.ttf").or_else(|| load("segoeuib.ttf")) {
-        fonts.font_data.insert("segoe_sb".into(), egui::FontData::from_owned(d));
+        fonts
+            .font_data
+            .insert("segoe_sb".into(), egui::FontData::from_owned(d));
         semi_list.insert(0, "segoe_sb".into());
     }
     fonts.families.insert(semibold(), semi_list);
 
     let mut bold_list = regular;
     if let Some(d) = load("segoeuib.ttf") {
-        fonts.font_data.insert("segoe_b".into(), egui::FontData::from_owned(d));
+        fonts
+            .font_data
+            .insert("segoe_b".into(), egui::FontData::from_owned(d));
         bold_list.insert(0, "segoe_b".into());
     }
     fonts.families.insert(bold(), bold_list);
 
-    let mut mono: Vec<String> =
-        fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
+    let mut mono: Vec<String> = fonts
+        .families
+        .get(&FontFamily::Monospace)
+        .cloned()
+        .unwrap_or_default();
     if fonts.font_data.contains_key("segoe") {
         mono.insert(0, "segoe".into());
     }
     if let Some(d) = load("CascadiaMono.ttf").or_else(|| load("consola.ttf")) {
-        fonts.font_data.insert("mono_ui".into(), egui::FontData::from_owned(d));
+        fonts
+            .font_data
+            .insert("mono_ui".into(), egui::FontData::from_owned(d));
         mono.insert(0, "mono_ui".into());
     }
     fonts.families.insert(FontFamily::Monospace, mono);
@@ -148,7 +165,11 @@ fn setup_fonts(ctx: &egui::Context) {
 
 fn apply_theme(ctx: &egui::Context, dark: bool) {
     let t = Theme::new(dark);
-    let mut v = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+    let mut v = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
     v.panel_fill = t.bg;
     v.window_fill = t.card;
     v.extreme_bg_color = t.inset;
@@ -186,11 +207,19 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
     style.spacing.scroll.floating = true;
 
     use egui::TextStyle::*;
-    style.text_styles.insert(Body, FontId::new(13.0, FontFamily::Proportional));
-    style.text_styles.insert(Button, FontId::new(13.0, semibold()));
-    style.text_styles.insert(Small, FontId::new(11.5, FontFamily::Proportional));
+    style
+        .text_styles
+        .insert(Body, FontId::new(13.0, FontFamily::Proportional));
+    style
+        .text_styles
+        .insert(Button, FontId::new(13.0, semibold()));
+    style
+        .text_styles
+        .insert(Small, FontId::new(11.5, FontFamily::Proportional));
     style.text_styles.insert(Heading, FontId::new(16.0, bold()));
-    style.text_styles.insert(Monospace, FontId::new(12.0, FontFamily::Monospace));
+    style
+        .text_styles
+        .insert(Monospace, FontId::new(12.0, FontFamily::Monospace));
     ctx.set_style(style);
 }
 
@@ -238,7 +267,15 @@ fn paint_icon(painter: &egui::Painter, center: egui::Pos2, size: f32, icon: Icon
             painter.line_segment([p(-0.02, 0.0), p(0.48, 0.0)], stroke);
         }
         Icon::Bolt => {
-            let pts = [p(0.14, -0.86), p(-0.50, 0.06), p(0.04, 0.06), p(-0.14, 0.86), p(0.52, -0.08), p(-0.02, -0.08), p(0.14, -0.86)];
+            let pts = [
+                p(0.14, -0.86),
+                p(-0.50, 0.06),
+                p(0.04, 0.06),
+                p(-0.14, 0.86),
+                p(0.52, -0.08),
+                p(-0.02, -0.08),
+                p(0.14, -0.86),
+            ];
             for w in pts.windows(2) {
                 painter.line_segment([w[0], w[1]], stroke);
             }
@@ -276,7 +313,13 @@ fn paint_icon(painter: &egui::Painter, center: egui::Pos2, size: f32, icon: Icon
         Icon::AppWindow => {
             let r = Rect::from_center_size(center, vec2(size * 0.88, size * 0.74));
             painter.rect_stroke(r, Rounding::same(2.5), stroke);
-            painter.line_segment([pos2(r.left(), center.y - s * 0.26), pos2(r.right(), center.y - s * 0.26)], stroke);
+            painter.line_segment(
+                [
+                    pos2(r.left(), center.y - s * 0.26),
+                    pos2(r.right(), center.y - s * 0.26),
+                ],
+                stroke,
+            );
         }
         Icon::External => {
             let thin = Stroke::new(1.3, color);
@@ -291,7 +334,12 @@ fn paint_icon(painter: &egui::Painter, center: egui::Pos2, size: f32, icon: Icon
 
 fn section_header(ui: &mut Ui, t: &Theme, text: &str, right: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(text).size(11.5).family(semibold()).color(t.sub));
+        ui.label(
+            RichText::new(text)
+                .size(11.5)
+                .family(semibold())
+                .color(t.sub),
+        );
         ui.with_layout(Layout::right_to_left(Align::Center), right);
     });
     ui.add_space(2.0);
@@ -337,7 +385,12 @@ fn option_row(
             ui.add_space(2.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new(name).size(13.0).family(semibold()).color(t.text));
+                ui.label(
+                    RichText::new(name)
+                        .size(13.0)
+                        .family(semibold())
+                        .color(t.text),
+                );
                 ui.label(RichText::new(desc).size(11.0).color(t.sub));
             });
             ui.with_layout(Layout::right_to_left(Align::Center), control);
@@ -365,11 +418,17 @@ fn toggle_switch(ui: &mut Ui, on: &mut bool, t: &Theme) -> Response {
     let bg = off_fill.lerp_to_gamma(t.accent, k);
     ui.painter().rect_filled(rect, Rounding::same(12.0), bg);
     if !*on {
-        ui.painter().rect_stroke(rect, Rounding::same(12.0), Stroke::new(1.0, t.border));
+        ui.painter()
+            .rect_stroke(rect, Rounding::same(12.0), Stroke::new(1.0, t.border));
     }
     let cx = egui::lerp(rect.left() + 12.0..=rect.right() - 12.0, k);
-    ui.painter().circle_filled(pos2(cx, rect.center().y + 0.8), 8.5, Color32::from_black_alpha(32));
-    ui.painter().circle_filled(pos2(cx, rect.center().y), 8.5, Color32::WHITE);
+    ui.painter().circle_filled(
+        pos2(cx, rect.center().y + 0.8),
+        8.5,
+        Color32::from_black_alpha(32),
+    );
+    ui.painter()
+        .circle_filled(pos2(cx, rect.center().y), 8.5, Color32::WHITE);
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -383,21 +442,29 @@ fn segmented_inline<T: Copy + PartialEq>(
     total_width: f32,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(total_width, 30.0), Sense::hover());
-    ui.painter().rect(rect, Rounding::same(9.0), t.inset, Stroke::new(1.0, t.border_subtle));
+    ui.painter().rect(
+        rect,
+        Rounding::same(9.0),
+        t.inset,
+        Stroke::new(1.0, t.border_subtle),
+    );
     let n = items.len().max(1) as f32;
     let seg_w = (total_width - 4.0) / n;
     let active_idx = items.iter().position(|(v, _)| v == value).unwrap_or(0);
-    let anim_x = ui.ctx().animate_value_with_time(
-        ui.id().with((id_salt, "slide")),
-        active_idx as f32,
-        0.14,
-    );
+    let anim_x =
+        ui.ctx()
+            .animate_value_with_time(ui.id().with((id_salt, "slide")), active_idx as f32, 0.14);
 
     let thumb_rect = Rect::from_min_size(
         pos2(rect.left() + 2.0 + seg_w * anim_x, rect.top() + 2.0),
         vec2(seg_w, 26.0),
     );
-    ui.painter().rect(thumb_rect, Rounding::same(7.0), t.thumb, Stroke::new(1.0, t.border));
+    ui.painter().rect(
+        thumb_rect,
+        Rounding::same(7.0),
+        t.thumb,
+        Stroke::new(1.0, t.border),
+    );
 
     for (i, (v, label)) in items.iter().enumerate() {
         let r = Rect::from_min_size(
@@ -407,13 +474,21 @@ fn segmented_inline<T: Copy + PartialEq>(
         let resp = ui.interact(r, ui.id().with((id_salt, i)), Sense::click());
         let sel = *value == *v;
         if !sel && resp.hovered() {
-            ui.painter().rect_filled(r.shrink(1.0), Rounding::same(6.0), t.hover);
+            ui.painter()
+                .rect_filled(r.shrink(1.0), Rounding::same(6.0), t.hover);
         }
         ui.painter().text(
             r.center(),
             Align2::CENTER_CENTER,
             label,
-            FontId::new(12.0, if sel { semibold() } else { FontFamily::Proportional }),
+            FontId::new(
+                12.0,
+                if sel {
+                    semibold()
+                } else {
+                    FontFamily::Proportional
+                },
+            ),
             if sel { t.text } else { t.sub },
         );
         if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -428,30 +503,46 @@ fn nav_bar(ui: &mut Ui, t: &Theme, tab: &mut Tab, macros_len: usize, apps_len: u
         (Tab::General, "Chung".to_string()),
         (
             Tab::Macros,
-            if macros_len > 0 { format!("Gõ tắt · {macros_len}") } else { "Gõ tắt".into() },
+            if macros_len > 0 {
+                format!("Gõ tắt · {macros_len}")
+            } else {
+                "Gõ tắt".into()
+            },
         ),
         (
             Tab::Apps,
-            if apps_len > 0 { format!("Ứng dụng · {apps_len}") } else { "Ứng dụng".into() },
+            if apps_len > 0 {
+                format!("Ứng dụng · {apps_len}")
+            } else {
+                "Ứng dụng".into()
+            },
         ),
         (Tab::Rules, "Quy tắc".to_string()),
     ];
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, 34.0), Sense::hover());
-    ui.painter().rect(rect, Rounding::same(10.0), t.inset, Stroke::new(1.0, t.border));
+    ui.painter().rect(
+        rect,
+        Rounding::same(10.0),
+        t.inset,
+        Stroke::new(1.0, t.border),
+    );
 
     let seg_w = (w - 6.0) / labels.len() as f32;
     let active_idx = labels.iter().position(|(tb, _)| tb == tab).unwrap_or(0);
-    let anim = ui.ctx().animate_value_with_time(
-        ui.id().with("nav_slide"),
-        active_idx as f32,
-        0.16,
-    );
+    let anim = ui
+        .ctx()
+        .animate_value_with_time(ui.id().with("nav_slide"), active_idx as f32, 0.16);
     let pill = Rect::from_min_size(
         pos2(rect.left() + 3.0 + seg_w * anim, rect.top() + 3.0),
         vec2(seg_w, 28.0),
     );
-    ui.painter().rect(pill, Rounding::same(7.5), t.thumb, Stroke::new(1.0, t.border));
+    ui.painter().rect(
+        pill,
+        Rounding::same(7.5),
+        t.thumb,
+        Stroke::new(1.0, t.border),
+    );
 
     for (i, (tb, label)) in labels.iter().enumerate() {
         let r = Rect::from_min_size(
@@ -461,13 +552,21 @@ fn nav_bar(ui: &mut Ui, t: &Theme, tab: &mut Tab, macros_len: usize, apps_len: u
         let resp = ui.interact(r, ui.id().with(("nav", i)), Sense::click());
         let sel = *tab == *tb;
         if !sel && resp.hovered() {
-            ui.painter().rect_filled(r.shrink(1.0), Rounding::same(7.0), t.hover);
+            ui.painter()
+                .rect_filled(r.shrink(1.0), Rounding::same(7.0), t.hover);
         }
         ui.painter().text(
             r.center(),
             Align2::CENTER_CENTER,
             label,
-            FontId::new(12.5, if sel { semibold() } else { FontFamily::Proportional }),
+            FontId::new(
+                12.5,
+                if sel {
+                    semibold()
+                } else {
+                    FontFamily::Proportional
+                },
+            ),
             if sel { t.text } else { t.sub },
         );
         if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -487,7 +586,11 @@ fn hotkey_short(h: Hotkey) -> &'static str {
 
 fn keycap_chip(ui: &mut Ui, t: &Theme, label: &str, selected: bool) -> Response {
     let font = FontId::new(11.5, semibold());
-    let text_w = ui.fonts(|f| f.layout_no_wrap(label.into(), font.clone(), t.text).size().x);
+    let text_w = ui.fonts(|f| {
+        f.layout_no_wrap(label.into(), font.clone(), t.text)
+            .size()
+            .x
+    });
     let size = vec2(text_w + 14.0, 26.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let (fill, stroke, fg) = if selected {
@@ -501,11 +604,15 @@ fn keycap_chip(ui: &mut Ui, t: &Theme, label: &str, selected: bool) -> Response 
     if !selected {
         // Gờ đáy tạo cảm giác phím bấm vật lý nhẹ
         ui.painter().line_segment(
-            [pos2(rect.left() + 4.0, rect.bottom() - 1.5), pos2(rect.right() - 4.0, rect.bottom() - 1.5)],
+            [
+                pos2(rect.left() + 4.0, rect.bottom() - 1.5),
+                pos2(rect.right() - 4.0, rect.bottom() - 1.5),
+            ],
             Stroke::new(1.0, t.border_subtle),
         );
     }
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, font, fg);
+    ui.painter()
+        .text(rect.center(), Align2::CENTER_CENTER, label, font, fg);
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -519,17 +626,23 @@ fn suggestion_chip(ui: &mut Ui, t: &Theme, text: &str) -> Response {
         (t.inset, Stroke::new(1.0, t.border), t.sub)
     };
     ui.painter().rect(rect, Rounding::same(7.0), fill, stroke);
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, font, fg);
+    ui.painter()
+        .text(rect.center(), Align2::CENTER_CENTER, text, font, fg);
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 fn accent_button(ui: &mut Ui, t: &Theme, text: &str) -> Response {
     ui.add(
-        Button::new(RichText::new(text).color(Color32::WHITE).size(12.5).family(semibold()))
-            .fill(t.accent)
-            .stroke(Stroke::NONE)
-            .min_size(vec2(0.0, 28.0))
-            .rounding(Rounding::same(8.0)),
+        Button::new(
+            RichText::new(text)
+                .color(Color32::WHITE)
+                .size(12.5)
+                .family(semibold()),
+        )
+        .fill(t.accent)
+        .stroke(Stroke::NONE)
+        .min_size(vec2(0.0, 28.0))
+        .rounding(Rounding::same(8.0)),
     )
     .on_hover_cursor(CursorIcon::PointingHand)
 }
@@ -553,7 +666,8 @@ fn icon_action_btn(ui: &mut Ui, t: &Theme, icon: Icon, tip: &str, danger: bool) 
         t.sub
     };
     paint_icon(ui.painter(), rect.center(), 12.0, icon, col);
-    resp.on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand)
+    resp.on_hover_text(tip)
+        .on_hover_cursor(CursorIcon::PointingHand)
 }
 
 // ------------------------------------------------------------------ app
@@ -564,6 +678,17 @@ enum Tab {
     Macros,
     Apps,
     Rules,
+}
+
+#[derive(Clone)]
+enum UpdateUiState {
+    Idle,
+    Checking,
+    UpToDate,
+    Available(ReleaseManifest),
+    Downloading(String),
+    ReadyToRestart(std::path::PathBuf),
+    Error(String),
 }
 
 struct App {
@@ -583,20 +708,25 @@ struct App {
     test: String,
     logo_v: TextureHandle,
     logo_e: TextureHandle,
+    update_state: Arc<Mutex<UpdateUiState>>,
+    settings_mutex: usize,
 }
 
 fn config_mtime() -> Option<SystemTime> {
-    Settings::path().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok())
+    Settings::path()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok())
 }
 
 impl App {
-    fn new(ctx: &egui::Context) -> Self {
+    fn new(ctx: &egui::Context, settings_mutex: usize) -> Self {
         let tex = |name: &str, vi: bool| {
             let img = egui::ColorImage::from_rgba_unmultiplied([96, 96], &iconart::render(96, vi));
             ctx.load_texture(name, img, TextureOptions::LINEAR)
         };
         let s = Settings::load();
-        Self {
+        let auto_check = s.auto_update;
+        let app = Self {
             saved: s.clone(),
             s,
             dirty_since: None,
@@ -613,7 +743,84 @@ impl App {
             test: String::new(),
             logo_v: tex("logo_v", true),
             logo_e: tex("logo_e", false),
+            update_state: Arc::new(Mutex::new(UpdateUiState::Idle)),
+            settings_mutex,
+        };
+        if auto_check {
+            app.start_check_update(ctx, false);
         }
+        app
+    }
+
+    fn start_check_update(&self, ctx: &egui::Context, manual: bool) {
+        let Ok(mut st) = self.update_state.lock() else {
+            return;
+        };
+        if matches!(
+            *st,
+            UpdateUiState::Checking
+                | UpdateUiState::Downloading(_)
+                | UpdateUiState::ReadyToRestart(_)
+        ) {
+            return;
+        }
+        *st = UpdateUiState::Checking;
+        drop(st);
+
+        let state = Arc::clone(&self.update_state);
+        let repo = self.s.effective_repo().to_string();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let next = match updater::check_latest(&repo) {
+                Ok(CheckOutcome::Available(m)) => UpdateUiState::Available(m),
+                Ok(CheckOutcome::UpToDate) => UpdateUiState::UpToDate,
+                Ok(CheckOutcome::NoReleaseYet) => {
+                    if manual {
+                        UpdateUiState::UpToDate
+                    } else {
+                        UpdateUiState::Idle
+                    }
+                }
+                Err(e) => {
+                    if manual {
+                        UpdateUiState::Error(e)
+                    } else {
+                        UpdateUiState::Idle
+                    }
+                }
+            };
+            if let Ok(mut guard) = state.lock() {
+                *guard = next;
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    fn start_download_update(&self, ctx: &egui::Context, manifest: ReleaseManifest) {
+        let Ok(mut st) = self.update_state.lock() else {
+            return;
+        };
+        if matches!(
+            *st,
+            UpdateUiState::Downloading(_) | UpdateUiState::ReadyToRestart(_)
+        ) {
+            return;
+        }
+        *st = UpdateUiState::Downloading(manifest.version.clone());
+        drop(st);
+
+        let state = Arc::clone(&self.update_state);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let next = match updater::download_and_stage(&manifest) {
+                Ok(exe) => UpdateUiState::ReadyToRestart(exe),
+                Err(e) => UpdateUiState::Error(e),
+            };
+            if let Ok(mut guard) = state.lock() {
+                *guard = next;
+            }
+            ctx.request_repaint();
+        });
     }
 
     /// Nhận thay đổi từ bên ngoài (ví dụ phím tắt bật/tắt ở tiến trình nền).
@@ -654,7 +861,12 @@ impl App {
 
     fn add_exclude(&mut self, raw: &str) {
         if let Some(n) = normalize_exe_name(raw) {
-            if !self.s.excluded_apps.iter().any(|a| a.eq_ignore_ascii_case(&n)) {
+            if !self
+                .s
+                .excluded_apps
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(&n))
+            {
                 self.s.excluded_apps.push(n);
             }
         }
@@ -666,7 +878,12 @@ impl App {
         if key.is_empty() || text.is_empty() {
             return false;
         }
-        if let Some(existing) = self.s.macros.iter_mut().find(|m| m.key.eq_ignore_ascii_case(&key)) {
+        if let Some(existing) = self
+            .s
+            .macros
+            .iter_mut()
+            .find(|m| m.key.eq_ignore_ascii_case(&key))
+        {
             existing.key = key;
             existing.text = text;
         } else {
@@ -694,14 +911,21 @@ impl App {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    let tex = if self.s.enabled { &self.logo_v } else { &self.logo_e };
+                    let tex = if self.s.enabled {
+                        &self.logo_v
+                    } else {
+                        &self.logo_e
+                    };
                     ui.image((tex.id(), vec2(36.0, 36.0)));
                     ui.add_space(4.0);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new("Unikey-rs").size(15.0).family(bold()).color(t.text),
+                                RichText::new("Unikey-rs")
+                                    .size(15.0)
+                                    .family(bold())
+                                    .color(t.text),
                             );
                             let (badge_txt, badge_bg, badge_fg) = if self.s.enabled {
                                 ("● Tiếng Việt", t.ok_soft, t.ok)
@@ -722,7 +946,11 @@ impl App {
                                 });
                         });
                         let subtitle = if self.s.enabled {
-                            let m = if self.s.method == Method::Vni { "VNI" } else { "Telex" };
+                            let m = if self.s.method == Method::Vni {
+                                "VNI"
+                            } else {
+                                "Telex"
+                            };
                             let hk = hotkey_short(self.s.hotkey);
                             format!("{m} · {} · Phím tắt {hk}", self.s.charset.label())
                         } else {
@@ -737,7 +965,13 @@ impl App {
             });
 
         ui.add_space(8.0);
-        nav_bar(ui, t, &mut self.tab, self.s.macros.len(), self.s.excluded_apps.len());
+        nav_bar(
+            ui,
+            t,
+            &mut self.tab,
+            self.s.macros.len(),
+            self.s.excluded_apps.len(),
+        );
         ui.add_space(8.0);
     }
 
@@ -754,7 +988,12 @@ impl App {
                 |ui| {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.label(RichText::new("Kiểu gõ").size(13.0).family(semibold()).color(t.text));
+                        ui.label(
+                            RichText::new("Kiểu gõ")
+                                .size(13.0)
+                                .family(semibold())
+                                .color(t.text),
+                        );
                         let hint = if self.s.method == Method::Vni {
                             "Vie6t5 → Việt"
                         } else {
@@ -782,7 +1021,12 @@ impl App {
                 |ui| {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.label(RichText::new("Bảng mã").size(13.0).family(semibold()).color(t.text));
+                        ui.label(
+                            RichText::new("Bảng mã")
+                                .size(13.0)
+                                .family(semibold())
+                                .color(t.text),
+                        );
                         let (note, col) = if self.s.charset == Charset::Unicode {
                             ("Chuẩn quốc tế", t.sub)
                         } else {
@@ -812,7 +1056,12 @@ impl App {
                 vec2(ui.available_width(), 42.0),
                 Layout::left_to_right(Align::Center),
                 |ui| {
-                    ui.label(RichText::new("Phím tắt").size(13.0).family(semibold()).color(t.text));
+                    ui.label(
+                        RichText::new("Phím tắt")
+                            .size(13.0)
+                            .family(semibold())
+                            .color(t.text),
+                    );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         for h in Hotkey::ALL.into_iter().rev() {
@@ -875,6 +1124,17 @@ impl App {
                     }
                 },
             );
+            hairline(ui, t);
+            option_row(
+                ui,
+                t,
+                Icon::Refresh,
+                "Tự động cập nhật",
+                "Tự kiểm tra và nâng cấp bản mới từ GitHub",
+                |ui| {
+                    toggle_switch(ui, &mut self.s.auto_update, t);
+                },
+            );
         });
 
         ui.add_space(8.0);
@@ -917,7 +1177,8 @@ impl App {
                         );
                         if !self.test.is_empty() {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if icon_action_btn(ui, t, Icon::Close, "Xoá chữ thử", false).clicked()
+                                if icon_action_btn(ui, t, Icon::Close, "Xoá chữ thử", false)
+                                    .clicked()
                                 {
                                     self.test.clear();
                                 }
@@ -982,7 +1243,10 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     for (k, v) in [("tks", "cảm ơn"), ("dc", "được"), ("vn", "Việt Nam")] {
                         if suggestion_chip(ui, t, &format!("+ {k} → {v}")).clicked() {
-                            self.s.macros.push(Macro { key: k.into(), text: v.into() });
+                            self.s.macros.push(Macro {
+                                key: k.into(),
+                                text: v.into(),
+                            });
                         }
                     }
                 });
@@ -1067,7 +1331,13 @@ impl App {
             let candidates: Vec<&String> = self
                 .running
                 .iter()
-                .filter(|a| !self.s.excluded_apps.iter().any(|x| x.eq_ignore_ascii_case(a)))
+                .filter(|a| {
+                    !self
+                        .s
+                        .excluded_apps
+                        .iter()
+                        .any(|x| x.eq_ignore_ascii_case(a))
+                })
                 .collect();
             if candidates.is_empty() {
                 ui.label(
@@ -1114,7 +1384,8 @@ impl App {
                             ui.add_space(2.0);
                             ui.label(RichText::new(a).size(12.5).monospace().color(t.text));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if icon_action_btn(ui, t, Icon::Close, "Bỏ loại trừ", true).clicked()
+                                if icon_action_btn(ui, t, Icon::Close, "Bỏ loại trừ", true)
+                                    .clicked()
                                 {
                                     remove = Some(i);
                                 }
@@ -1161,11 +1432,19 @@ impl App {
                         |ui| {
                             ui.set_min_width(126.0);
                             ui.label(
-                                RichText::new("Telex").size(11.0).family(semibold()).color(t.muted),
+                                RichText::new("Telex")
+                                    .size(11.0)
+                                    .family(semibold())
+                                    .color(t.muted),
                             );
                         },
                     );
-                    ui.label(RichText::new("VNI").size(11.0).family(semibold()).color(t.muted));
+                    ui.label(
+                        RichText::new("VNI")
+                            .size(11.0)
+                            .family(semibold())
+                            .color(t.muted),
+                    );
                     ui.end_row();
 
                     let rows = [
@@ -1240,9 +1519,36 @@ impl eframe::App for App {
             }
         }
         self.poll_external();
+        let upd_snapshot = self
+            .update_state
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or(UpdateUiState::Idle);
+        if let UpdateUiState::ReadyToRestart(exe) = &upd_snapshot {
+            if self.s != self.saved {
+                let _ = self.s.save();
+            }
+            post_to_daemon(WM_QUIT_DAEMON);
+            if self.settings_mutex != 0 {
+                unsafe {
+                    CloseHandle(self.settings_mutex as _);
+                }
+                self.settings_mutex = 0;
+            }
+            let _ = std::process::Command::new(exe).arg("--restart").spawn();
+            let _ = std::process::Command::new(exe)
+                .args(["--settings", "--restart"])
+                .spawn();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
 
         egui::TopBottomPanel::bottom("footer")
-            .frame(Frame::none().fill(t.bg).inner_margin(Margin::symmetric(16.0, 6.0)))
+            .frame(
+                Frame::none()
+                    .fill(t.bg)
+                    .inner_margin(Margin::symmetric(16.0, 6.0)),
+            )
             .show_separator_line(false)
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
@@ -1257,12 +1563,83 @@ impl eframe::App for App {
                             .size(11.0)
                             .color(t.muted),
                     );
-                    if let Some(at) = self.saved_at {
-                        if at.elapsed() < Duration::from_millis(1600) {
-                            ui.label(RichText::new("·  ✓ Đã lưu").size(11.0).color(t.ok));
-                            ctx.request_repaint_after(Duration::from_millis(250));
-                        } else {
-                            self.saved_at = None;
+                    match &upd_snapshot {
+                        UpdateUiState::Idle => {
+                            if ui
+                                .add(
+                                    Button::new(
+                                        RichText::new("·  Kiểm tra cập nhật")
+                                            .size(11.0)
+                                            .color(t.sub),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                self.start_check_update(ctx, true);
+                            }
+                        }
+                        UpdateUiState::Checking => {
+                            ui.label(RichText::new("·  Đang kiểm tra…").size(11.0).color(t.sub));
+                        }
+                        UpdateUiState::UpToDate => {
+                            ui.label(RichText::new("·  ✓ Bản mới nhất").size(11.0).color(t.ok));
+                        }
+                        UpdateUiState::Available(m) => {
+                            let btn = ui
+                                .add(
+                                    Button::new(
+                                        RichText::new(format!("⬆ Cập nhật v{}", m.version))
+                                            .size(10.5)
+                                            .family(semibold())
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(t.accent)
+                                    .stroke(Stroke::NONE)
+                                    .rounding(Rounding::same(99.0))
+                                    .min_size(vec2(0.0, 20.0)),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand);
+                            let btn = if m.notes.trim().is_empty() {
+                                btn.on_hover_text("Bấm để tải và tự động cài bản mới")
+                            } else {
+                                btn.on_hover_text(m.notes.trim())
+                            };
+                            if btn.clicked() {
+                                self.start_download_update(ctx, m.clone());
+                            }
+                        }
+                        UpdateUiState::Downloading(ver) => {
+                            ui.label(
+                                RichText::new(format!("·  Đang tải v{ver}…"))
+                                    .size(11.0)
+                                    .color(t.sub),
+                            );
+                        }
+                        UpdateUiState::ReadyToRestart(_) => {
+                            ui.label(
+                                RichText::new("·  Đang khởi động lại…")
+                                    .size(11.0)
+                                    .color(t.ok),
+                            );
+                        }
+                        UpdateUiState::Error(msg) => {
+                            if ui
+                                .add(
+                                    Button::new(
+                                        RichText::new("·  Lỗi cập nhật (thử lại)")
+                                            .size(11.0)
+                                            .color(t.warn),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_text(msg)
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                self.start_check_update(ctx, true);
+                            }
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1290,27 +1667,52 @@ impl eframe::App for App {
                                 }
                             }
                         }
+                        if let Some(at) = self.saved_at {
+                            if at.elapsed() < Duration::from_millis(1600) {
+                                ui.label(RichText::new("✓ Đã lưu").size(11.0).color(t.ok));
+                                ctx.request_repaint_after(Duration::from_millis(250));
+                            } else {
+                                self.saved_at = None;
+                            }
+                        }
                     });
                 });
             });
 
         egui::CentralPanel::default()
-            .frame(Frame::none().fill(t.bg).inner_margin(Margin::symmetric(16.0, 12.0)))
+            .frame(
+                Frame::none()
+                    .fill(t.bg)
+                    .inner_margin(Margin::symmetric(16.0, 12.0)),
+            )
             .show(ctx, |ui| {
                 self.header(ui, &t);
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    match self.tab {
-                        Tab::General => self.tab_general(ui, &t),
-                        Tab::Macros => self.tab_macros(ui, &t),
-                        Tab::Apps => self.tab_apps(ui, &t),
-                        Tab::Rules => self.tab_rules(ui, &t),
-                    }
-                    ui.add_space(4.0);
-                });
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        match self.tab {
+                            Tab::General => self.tab_general(ui, &t),
+                            Tab::Macros => self.tab_macros(ui, &t),
+                            Tab::Apps => self.tab_apps(ui, &t),
+                            Tab::Rules => self.tab_rules(ui, &t),
+                        }
+                        ui.add_space(4.0);
+                    });
             });
 
         self.autosave(ctx);
         ctx.request_repaint_after(Duration::from_millis(500));
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        if self.settings_mutex != 0 {
+            unsafe {
+                CloseHandle(self.settings_mutex as _);
+            }
+            self.settings_mutex = 0;
+        }
     }
 }
 
@@ -1326,26 +1728,29 @@ fn bring_existing_to_front() {
     }
 }
 
-pub fn run(tab: Option<&str>) {
+pub fn run(tab: Option<&str>, restart: bool) {
     let tab = match tab {
         Some("macros") => Tab::Macros,
         Some("apps") => Tab::Apps,
         Some("about") | Some("rules") => Tab::Rules,
         _ => Tab::General,
     };
-    unsafe {
-        let _m = CreateMutexW(null(), 0, wide("Local\\UnikeyRsSettings").as_ptr());
-        if GetLastError() == ERROR_ALREADY_EXISTS {
+    let Some(settings_mutex) = acquire_mutex_with_retry("Local\\UnikeyRsSettings", restart) else {
+        if !restart {
             bring_existing_to_front();
-            return;
         }
-    }
-    let icon = egui::IconData { rgba: iconart::render(64, true), width: 64, height: 64 };
+        return;
+    };
+    let icon = egui::IconData {
+        rgba: iconart::render(64, true),
+        width: 64,
+        height: 64,
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(SETTINGS_TITLE)
-            .with_inner_size([420.0, 586.0])
-            .with_min_inner_size([384.0, 480.0])
+            .with_inner_size([420.0, 626.0])
+            .with_min_inner_size([384.0, 500.0])
             .with_icon(icon),
         centered: true,
         ..Default::default()
@@ -1353,11 +1758,11 @@ pub fn run(tab: Option<&str>) {
     let _ = eframe::run_native(
         SETTINGS_TITLE,
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             setup_fonts(&cc.egui_ctx);
             let dark = cc.egui_ctx.style().visuals.dark_mode;
             apply_theme(&cc.egui_ctx, dark);
-            let mut app = App::new(&cc.egui_ctx);
+            let mut app = App::new(&cc.egui_ctx, settings_mutex);
             app.tab = tab;
             Ok(Box::new(app))
         }),

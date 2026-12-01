@@ -33,7 +33,11 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { spell_check: true, old_tone: false, charset: Charset::Unicode }
+        Self {
+            spell_check: true,
+            old_tone: false,
+            charset: Charset::Unicode,
+        }
     }
 }
 
@@ -84,7 +88,10 @@ fn action_for(c: char, method: Method) -> Option<Action> {
             'z' => Some(Action::Tone(Tone::None)),
             'a' | 'e' | 'o' => Some(Action::Hat(Some(c))),
             'd' => Some(Action::Stroke),
-            'w' => Some(Action::W { horn: true, breve: true }),
+            'w' => Some(Action::W {
+                horn: true,
+                breve: true,
+            }),
             _ => None,
         },
         Method::Vni => match c {
@@ -95,8 +102,14 @@ fn action_for(c: char, method: Method) -> Option<Action> {
             '5' => Some(Action::Tone(Tone::Dot)),
             '0' => Some(Action::Tone(Tone::None)),
             '6' => Some(Action::Hat(None)),
-            '7' => Some(Action::W { horn: true, breve: false }),
-            '8' => Some(Action::W { horn: false, breve: true }),
+            '7' => Some(Action::W {
+                horn: true,
+                breve: false,
+            }),
+            '8' => Some(Action::W {
+                horn: false,
+                breve: true,
+            }),
             '9' => Some(Action::Stroke),
             _ => None,
         },
@@ -114,8 +127,8 @@ const INITIALS: &[&str] = &[
 
 const NUCLEI: &[&str] = &[
     "a", "e", "i", "o", "u", "y", //
-    "ai", "ao", "au", "ay", "eo", "eu", "ia", "ie", "iu", "oa", "oe", "oi", "oo", "ua", "ue",
-    "ui", "uo", "uu", "uy", "ye", //
+    "ai", "ao", "au", "ay", "eo", "eu", "ia", "ie", "iu", "oa", "oe", "oi", "oo", "ua", "ue", "ui",
+    "uo", "uu", "uy", "ye", //
     "ieu", "oai", "oao", "oay", "oeo", "uai", "uay", "uoi", "uou", "uya", "uye", "uyu", "ueu",
     "yeu",
 ];
@@ -235,18 +248,37 @@ impl Word {
             return self.raw.iter().collect();
         }
         let flags = self.vowel_flags();
-        let pos = if self.tone != Tone::None { self.tone_pos(&flags) } else { None };
+        let pos = if self.tone != Tone::None {
+            self.tone_pos(&flags)
+        } else {
+            None
+        };
         self.letters
             .iter()
             .enumerate()
-            .map(|(i, l)| compose(l, if Some(i) == pos { self.tone } else { Tone::None }))
+            .map(|(i, l)| {
+                compose(
+                    l,
+                    if Some(i) == pos {
+                        self.tone
+                    } else {
+                        Tone::None
+                    },
+                )
+            })
             .collect()
     }
 
     fn base(&self, range: std::ops::Range<usize>) -> String {
         self.letters[range]
             .iter()
-            .map(|l| if l.c == 'd' && l.m == Mod::Stroke { 'đ' } else { l.c })
+            .map(|l| {
+                if l.c == 'd' && l.m == Mod::Stroke {
+                    'đ'
+                } else {
+                    l.c
+                }
+            })
             .collect()
     }
 
@@ -382,7 +414,11 @@ impl Word {
         }
         // xoá chính nguyên âm đang mang dấu thanh thì dấu cũng mất
         let flags = self.vowel_flags();
-        let carrier = if self.tone != Tone::None { self.tone_pos(&flags) } else { None };
+        let carrier = if self.tone != Tone::None {
+            self.tone_pos(&flags)
+        } else {
+            None
+        };
         self.letters.pop();
         if carrier == Some(self.letters.len()) || !self.vowel_flags().iter().any(|&f| f) {
             self.tone = Tone::None;
@@ -545,7 +581,12 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(method: Method) -> Self {
-        Self { method, options: Options::default(), word: Word::default(), shown: String::new() }
+        Self {
+            method,
+            options: Options::default(),
+            word: Word::default(),
+            shown: String::new(),
+        }
     }
 
     pub fn set_options(&mut self, options: Options) {
@@ -569,7 +610,10 @@ impl Engine {
 
     /// Kết thúc từ hiện tại (dấu cách, di chuyển con trỏ, đổi cửa sổ...).
     pub fn reset(&mut self) {
-        self.word = Word { opts: self.options, ..Word::default() };
+        self.word = Word {
+            opts: self.options,
+            ..Word::default()
+        };
         self.shown.clear();
     }
 
@@ -640,7 +684,10 @@ mod tests {
 
     impl Screen {
         fn new(m: Method) -> Self {
-            Self { e: Engine::new(m), text: String::new() }
+            Self {
+                e: Engine::new(m),
+                text: String::new(),
+            }
         }
         fn key(&mut self, ch: char) {
             match self.e.process(ch) {
@@ -699,8 +746,14 @@ mod tests {
     #[test]
     fn telex_sentence() {
         let cases = [
-            ("Coongj hoaf xax hooij chur nghiax Vieetj Nam", "Cộng hoà xã hội chủ nghĩa Việt Nam"),
-            ("ddoocj laapj tuwj do hanhj phucs", "độc lập tự do hạnh phúc"),
+            (
+                "Coongj hoaf xax hooij chur nghiax Vieetj Nam",
+                "Cộng hoà xã hội chủ nghĩa Việt Nam",
+            ),
+            (
+                "ddoocj laapj tuwj do hanhj phucs",
+                "độc lập tự do hạnh phúc",
+            ),
             ("khoong coos gawngs", "không cố gắng"),
             ("truwowngf ddaji hocj", "trường đại học"),
             ("nguwowif", "người"),
@@ -766,7 +819,10 @@ mod tests {
     #[test]
     fn option_old_tone_style() {
         let mut s = Screen::new(Method::Telex);
-        s.e.set_options(Options { old_tone: true, ..Options::default() });
+        s.e.set_options(Options {
+            old_tone: true,
+            ..Options::default()
+        });
         for c in "hoaf thuyr toans".chars() {
             s.key(c);
         }
@@ -776,7 +832,10 @@ mod tests {
     #[test]
     fn option_spell_check_off() {
         let mut s = Screen::new(Method::Telex);
-        s.e.set_options(Options { spell_check: false, ..Options::default() });
+        s.e.set_options(Options {
+            spell_check: false,
+            ..Options::default()
+        });
         for c in "first".chars() {
             s.key(c);
         }
@@ -786,7 +845,10 @@ mod tests {
 
     fn typed_in(cs: Charset, keys: &str) -> String {
         let mut s = Screen::new(Method::Telex);
-        s.e.set_options(Options { charset: cs, ..Options::default() });
+        s.e.set_options(Options {
+            charset: cs,
+            ..Options::default()
+        });
         for c in keys.chars() {
             s.key(c);
         }
@@ -815,7 +877,10 @@ mod tests {
     fn legacy_charset_backspace() {
         // TCVN3: một chữ = một ký tự -> Backspace sửa tiếp được
         let mut s = Screen::new(Method::Telex);
-        s.e.set_options(Options { charset: Charset::Tcvn3, ..Options::default() });
+        s.e.set_options(Options {
+            charset: Charset::Tcvn3,
+            ..Options::default()
+        });
         for c in "vieetj".chars() {
             s.key(c);
         }
@@ -824,7 +889,10 @@ mod tests {
         assert_eq!(s.text, "viÖn");
         // VNI Windows: chữ cuối chiếm 2 ký tự -> bắt đầu từ mới, không hỏng màn hình
         let mut v = Screen::new(Method::Telex);
-        v.e.set_options(Options { charset: Charset::VniWindows, ..Options::default() });
+        v.e.set_options(Options {
+            charset: Charset::VniWindows,
+            ..Options::default()
+        });
         for c in "vieetj".chars() {
             v.key(c);
         }
@@ -870,9 +938,30 @@ mod tests {
     #[test]
     fn foreign_words_are_restored() {
         for w in [
-            "first", "window", "Windows", "hello", "world", "program", "string", "github", "class",
-            "struct", "Python", "JavaScript", "function", "const", "export", "install", "email",
-            "Linux", "Facebook", "Google", "YouTube", "download", "xyz", "src",
+            "first",
+            "window",
+            "Windows",
+            "hello",
+            "world",
+            "program",
+            "string",
+            "github",
+            "class",
+            "struct",
+            "Python",
+            "JavaScript",
+            "function",
+            "const",
+            "export",
+            "install",
+            "email",
+            "Linux",
+            "Facebook",
+            "Google",
+            "YouTube",
+            "download",
+            "xyz",
+            "src",
         ] {
             assert_eq!(telex(w), w, "word {w:?}");
         }
@@ -955,7 +1044,9 @@ mod tests {
     /// Fuzz: không panic và màn hình luôn khớp engine với mọi chuỗi phím.
     #[test]
     fn fuzz_invariants() {
-        let alphabet: Vec<char> = "abcdefghijklmnopqrstuvwxyzABDEWS0123456789 ,".chars().collect();
+        let alphabet: Vec<char> = "abcdefghijklmnopqrstuvwxyzABDEWS0123456789 ,"
+            .chars()
+            .collect();
         let mut seed: u64 = 0x2545F4914F6CDD1D;
         let mut next = move || {
             seed ^= seed << 13;
@@ -967,7 +1058,10 @@ mod tests {
             for charset in Charset::ALL {
                 for _ in 0..2000 {
                     let mut s = Screen::new(method);
-                    s.e.set_options(Options { charset, ..Options::default() });
+                    s.e.set_options(Options {
+                        charset,
+                        ..Options::default()
+                    });
                     for _ in 0..(next() % 24 + 1) {
                         let r = next();
                         if r % 11 == 0 {

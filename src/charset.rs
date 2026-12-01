@@ -144,7 +144,9 @@ fn vni_push(c: char, out: &mut Vec<char>) {
     }
     let base = |ch: char| if upper { ch.to_ascii_uppercase() } else { ch };
     for (letters, fam) in FAMILIES {
-        let Some(idx) = letters.chars().position(|x| x == lower) else { continue };
+        let Some(idx) = letters.chars().position(|x| x == lower) else {
+            continue;
+        };
         match fam {
             Fam::Plain(b) => {
                 out.push(base(b));
@@ -237,7 +239,10 @@ mod tests {
         assert_eq!(v("ngã"), "ngaõ");
         assert_eq!(v("học"), "hoïc");
         assert_eq!(v("nặng"), "naëng");
-        assert_eq!(v("Cộng hòa xã hội chủ nghĩa"), "Coäng hoøa xaõ hoäi chuû nghóa");
+        assert_eq!(
+            v("Cộng hòa xã hội chủ nghĩa"),
+            "Coäng hoøa xaõ hoäi chuû nghóa"
+        );
         assert_eq!(v("ĐƯỢC"), "ÑÖÔÏC");
         assert_eq!(v("Á À"), "AÙ AØ");
     }
@@ -261,7 +266,13 @@ mod tests {
 
     #[test]
     fn serde_names() {
-        assert_eq!(serde_json::to_string(&Charset::VniWindows).unwrap(), "\"vni_windows\"");
-        assert_eq!(serde_json::from_str::<Charset>("\"tcvn3\"").unwrap(), Charset::Tcvn3);
+        assert_eq!(
+            serde_json::to_string(&Charset::VniWindows).unwrap(),
+            "\"vni_windows\""
+        );
+        assert_eq!(
+            serde_json::from_str::<Charset>("\"tcvn3\"").unwrap(),
+            Charset::Tcvn3
+        );
     }
 }
